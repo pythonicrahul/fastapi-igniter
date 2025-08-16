@@ -1,0 +1,93 @@
+services:
+  fastapi:
+    container_name: fastapi_igniter
+    build:
+      context: .
+    command: uv run gunicorn main:app --workers 4 --worker-class uvicorn.workers.UvicornWorker --bind 0.0.0.0:8000
+    environment:
+      - MONGO_URI=mongodb://mongodb:27017/fastapi_igniter
+    volumes:
+      - .:/app
+    ports:
+      - "8000:8000"
+    depends_on:
+      - redis
+      - mongodb
+    networks:
+      - basicnet
+
+  celery_worker:
+    container_name: celery_worker
+    build:
+      context: .
+    command: uv run python -m celery -A celery-app.celery_worker.celery_app worker --loglevel=info
+    environment:
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://redis:6379/0
+    volumes:
+      - .:/app
+    depends_on:
+      - redis
+      - fastapi
+    networks:
+      - basicnet
+
+  celery_beat:
+    container_name: celery_beat
+    build:
+      context: .
+    command: uv run python -m celery -A celery-app.celery_worker.celery_app beat --loglevel=info --schedule=/app/celery-data/celerybeat-schedule
+    environment:
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://redis:6379/0
+    volumes:
+      - .:/app
+      - ./celery-data:/app/celery-data
+    depends_on:
+      - redis
+      - fastapi
+    networks:
+      - basicnet
+
+  redis:
+    image: redis:latest
+    container_name: redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - basicnet
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  mongodb:
+    image: mongo:latest
+    container_name: mongodb
+    command: ["mongod", "--quiet", "--logpath", "/dev/null"]
+    volumes:
+      - mongo_data:/data/db
+    ports:
+      - "27017:27017"
+    networks:
+      - basicnet
+    logging:
+      driver: "none"   # disable docker logs for mongodb
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  mongo_data:
+    driver: local
+  redis_data:
+    driver: local
+
+networks:
+  basicnet:
+    external: true
